@@ -1,0 +1,20 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Mem Reduct
+GenericName=Memory Cleaner
+GenericName[ru]=Очистка оперативной памяти
+Comment=System Memory Monitor & Cleaner
+Comment[ru]=Мониторинг и безопасная очистка оперативной памяти
+Exec=memreduct-gui
+Icon=memreduct
+Terminal=false
+Categories=System;Monitor;Utility;
+Keywords=memory;ram;cleaner;reduct;cache;память;очистка;кэш;своп;
+StartupNotify=false
+Actions=Tray;
+
+[Desktop Action Tray]
+Name=Start in System Tray
+Name[ru]=Запустить в системном трее
+Exec=memreduct-tray

@@ -1,0 +1,27 @@
+[Unit]
+Description=Mem Reduct Privileged Memory Daemon
+Documentation=https://github.com/anntr1k3/memreduct-linux-rs
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/memreduct-daemon
+Group=memreduct
+UMask=0007
+Restart=on-failure
+RestartSec=3s
+
+# Runtime directory will be created at /run/memreduct
+RuntimeDirectory=memreduct
+RuntimeDirectoryMode=0750
+
+# Security hardening
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/proc/sys/vm
+ProtectKernelTunables=no
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_RESOURCE
+AmbientCapabilities=CAP_SYS_ADMIN
+
+[Install]
+WantedBy=multi-user.target

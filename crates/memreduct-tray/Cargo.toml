@@ -1,0 +1,23 @@
+[package]
+name = "memreduct-tray"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "memreduct-tray"
+path = "src/main.rs"
+
+[dependencies]
+memreduct-core = { path = "../memreduct-core" }
+clap = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+ksni = { version = "0.3", default-features = false, features = ["tokio"] }
+nix = { workspace = true }

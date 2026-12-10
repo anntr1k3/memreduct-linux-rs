@@ -1,0 +1,10 @@
+/target
+/dist/
+*.deb
+*.tar.gz
+*.zip
+*.exe
+**/*.rs.bk
+*.sock
+.idea/
+.vscode/

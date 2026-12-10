@@ -1,0 +1,23 @@
+[package]
+name = "memreduct-gui"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "memreduct-gui"
+path = "src/main.rs"
+
+[dependencies]
+memreduct-core = { path = "../memreduct-core" }
+eframe = { workspace = true }
+egui = "0.31"
+clap = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
