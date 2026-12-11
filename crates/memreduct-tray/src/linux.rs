@@ -95,33 +95,22 @@ impl MemReductTray {
         };
 
         if let Ok(ref clean_res) = outcome.result {
-            let freed_str = format_bytes(clean_res.freed_bytes.max(0) as u64);
-            self.last_cleaned_msg = Some(format!("Freed {}", freed_str));
-
             let cfg = { self.config.lock().unwrap().clone() };
+            let is_ru = cfg.is_russian();
+            let available = format!(
+                "{}: {} → {}",
+                tr(is_ru, "Доступно ОЗУ", "Available RAM"),
+                format_bytes(clean_res.before.available_bytes),
+                format_bytes(clean_res.after.available_bytes),
+            );
+            self.last_cleaned_msg = Some(available.clone());
             if cfg.notify_on_clean {
-                let is_ru = cfg.is_russian();
                 let prefix = if outcome.is_auto {
                     tr(is_ru, "Автоочистка памяти", "Autoclean Memory")
                 } else {
                     tr(is_ru, "Очистка памяти", "Memory Clean")
                 };
-                let body = if is_ru {
-                    format!(
-                        "Освобождено: {}\nЗанято: {:.1}% ({})",
-                        freed_str,
-                        clean_res.after.used_percent(),
-                        format_bytes(clean_res.after.used_bytes)
-                    )
-                } else {
-                    format!(
-                        "Freed: {}\nUsed: {:.1}% ({})",
-                        freed_str,
-                        clean_res.after.used_percent(),
-                        format_bytes(clean_res.after.used_bytes)
-                    )
-                };
-                send_desktop_notification(prefix, &body);
+                send_desktop_notification(prefix, &available);
             }
         } else if let Err(err) = &outcome.result
             && !outcome.is_auto
@@ -337,7 +326,7 @@ impl Tray for MemReductTray {
         // Actions
         items.push(
             StandardItem {
-                label: tr(is_ru, "Очистить кэши", "Clean Caches").into(),
+                label: tr(is_ru, "Сбросить файловые кэши", "Drop file caches").into(),
                 activate: Box::new(|this: &mut Self| {
                     this.trigger_clean(CleanTarget::AllCaches, false);
                 }),
@@ -348,41 +337,9 @@ impl Tray for MemReductTray {
 
         items.push(
             StandardItem {
-                label: tr(
-                    is_ru,
-                    "Полная очистка (Кэши + дефрагментация)",
-                    "Full Clean (Caches + Compact)",
-                )
-                .into(),
-                activate: Box::new(|this: &mut Self| {
-                    this.trigger_clean(CleanTarget::All, false);
-                }),
-                ..Default::default()
-            }
-            .into(),
-        );
-
-        items.push(
-            StandardItem {
-                label: tr(
-                    is_ru,
-                    "Дефрагментация памяти (HugePages)",
-                    "Compact Memory (HugePages)",
-                )
-                .into(),
+                label: tr(is_ru, "Уплотнить память", "Compact memory").into(),
                 activate: Box::new(|this: &mut Self| {
                     this.trigger_clean(CleanTarget::CompactMemory, false);
-                }),
-                ..Default::default()
-            }
-            .into(),
-        );
-
-        items.push(
-            StandardItem {
-                label: tr(is_ru, "Безопасный сброс Swap", "Safe Swap Reset").into(),
-                activate: Box::new(|this: &mut Self| {
-                    this.trigger_clean(CleanTarget::Swap, false);
                 }),
                 ..Default::default()
             }

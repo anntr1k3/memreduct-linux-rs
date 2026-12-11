@@ -123,147 +123,212 @@ pub fn render_memory_view(
     hotkey_enabled: bool,
 ) -> Option<CleanTarget> {
     let mut action = None;
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        ui.heading(tr(is_ru, "Память системы", "System memory"));
-        surface(ui, |ui| {
-        let Some(metrics) = metrics else {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(tr(
-                    is_ru,
-                    "Получение данных о памяти…",
-                    "Loading memory metrics…",
-                ));
-            });
-            return;
-        };
-        memory_meter(
-            ui,
-            tr(is_ru, "Оперативная память", "RAM"),
-            metrics.used_percent(),
-        );
-        let used = format_bytes(metrics.used_bytes);
-        let total = format_bytes(metrics.total_bytes);
-        let available = format_bytes(metrics.available_bytes);
-        secondary_text(
-            ui,
-            if is_ru {
-                format!("{used} из {total} занято · {available} доступно")
-            } else {
-                format!("{used} of {total} used · {available} available")
-            },
-        );
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.heading(tr(is_ru, "Память системы", "System memory"));
+            surface(ui, |ui| {
+                let Some(metrics) = metrics else {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(tr(
+                            is_ru,
+                            "Получение данных о памяти…",
+                            "Loading memory metrics…",
+                        ));
+                    });
+                    return;
+                };
+                memory_meter(
+                    ui,
+                    tr(is_ru, "Оперативная память", "RAM"),
+                    metrics.used_percent(),
+                );
+                let used = format_bytes(metrics.used_bytes);
+                let total = format_bytes(metrics.total_bytes);
+                let available = format_bytes(metrics.available_bytes);
+                secondary_text(
+                    ui,
+                    if is_ru {
+                        format!("{used} из {total} занято · {available} доступно")
+                    } else {
+                        format!("{used} of {total} used · {available} available")
+                    },
+                );
+                if let Some(psi) = &metrics.psi {
+                    secondary_text(
+                        ui,
+                        format!(
+                            "{}: {:.1}% / {:.1}%",
+                            tr(
+                                is_ru,
+                                "Давление памяти (10/60 с)",
+                                "Memory pressure (10/60 s)"
+                            ),
+                            psi.some.avg10,
+                            psi.some.avg60,
+                        ),
+                    );
+                }
 
-        ui.separator();
-        if !metrics.swap_metrics_available {
-            ui.label(egui::RichText::new(tr(is_ru, "Подкачка", "Swap")).strong());
-            secondary_text(ui, tr(is_ru, "Данные недоступны", "Metrics unavailable"));
-        } else if metrics.swap_total_bytes == 0 {
-            ui.label(egui::RichText::new(tr(is_ru, "Подкачка", "Swap")).strong());
+                ui.separator();
+                if !metrics.swap_metrics_available {
+                    ui.label(egui::RichText::new(tr(is_ru, "Подкачка", "Swap")).strong());
+                    secondary_text(ui, tr(is_ru, "Данные недоступны", "Metrics unavailable"));
+                } else if metrics.swap_total_bytes == 0 {
+                    ui.label(egui::RichText::new(tr(is_ru, "Подкачка", "Swap")).strong());
+                    secondary_text(
+                        ui,
+                        tr(
+                            is_ru,
+                            "Не настроена или отключена",
+                            "Not configured or disabled",
+                        ),
+                    );
+                } else {
+                    memory_meter(
+                        ui,
+                        tr(is_ru, "Подкачка", "Swap"),
+                        metrics.swap_used_percent(),
+                    );
+                    secondary_text(
+                        ui,
+                        format!(
+                            "{} / {}",
+                            format_bytes(metrics.swap_used_bytes),
+                            format_bytes(metrics.swap_total_bytes)
+                        ),
+                    );
+                }
+            });
+
+            ui.add_space(4.0);
+            let button_label = if is_cleaning {
+                tr(is_ru, "Выполняется очистка…", "Cleaning…")
+            } else {
+                tr(is_ru, "Сбросить файловые кэши", "Drop file caches")
+            };
+            let response = ui
+                .scope(|ui| {
+                    let visuals = &mut ui.visuals_mut().widgets;
+                    for (widget, color) in [
+                        (&mut visuals.inactive, Color32::from_rgb(26, 95, 180)),
+                        (&mut visuals.hovered, Color32::from_rgb(32, 107, 196)),
+                        (&mut visuals.active, Color32::from_rgb(21, 76, 148)),
+                    ] {
+                        widget.weak_bg_fill = color;
+                        widget.bg_fill = color;
+                        widget.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
+                    }
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                        let button = egui::Button::new(egui::RichText::new(button_label).strong())
+                            .min_size(egui::vec2(ui.available_width(), 40.0));
+                        ui.add_enabled(!is_cleaning, button)
+                    })
+                    .inner
+                })
+                .inner;
+            let response = if hotkey_enabled {
+                response.on_hover_text("Ctrl+F1")
+            } else {
+                response
+            };
+            if response.clicked() {
+                action = Some(DEFAULT_CLEAN_TARGET);
+            }
+            if let Some(message) = last_msg {
+                ui.label(message);
+            }
             secondary_text(
                 ui,
                 tr(
                     is_ru,
-                    "Не настроена или отключена",
-                    "Not configured or disabled",
+                    "Для диагностики. После сброса кэшей файлы могут читаться медленнее.",
+                    "For troubleshooting. File reads may slow down after a cache reset.",
                 ),
             );
-        } else {
-            memory_meter(
-                ui,
-                tr(is_ru, "Подкачка", "Swap"),
-                metrics.swap_used_percent(),
-            );
-            secondary_text(
-                ui,
-                format!(
-                    "{} / {}",
-                    format_bytes(metrics.swap_used_bytes),
-                    format_bytes(metrics.swap_total_bytes)
-                ),
-            );
-        }
-    });
 
-    ui.add_space(4.0);
-    let button_label = if is_cleaning {
-        tr(is_ru, "Выполняется очистка…", "Cleaning…")
-    } else {
-        tr(is_ru, "Очистить кэши", "Clear caches")
-    };
-    let response = ui
-        .scope(|ui| {
-            let visuals = &mut ui.visuals_mut().widgets;
-            for (widget, color) in [
-                (&mut visuals.inactive, Color32::from_rgb(26, 95, 180)),
-                (&mut visuals.hovered, Color32::from_rgb(32, 107, 196)),
-                (&mut visuals.active, Color32::from_rgb(21, 76, 148)),
-            ] {
-                widget.weak_bg_fill = color;
-                widget.bg_fill = color;
-                widget.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
-            }
-            ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                let button = egui::Button::new(egui::RichText::new(button_label).strong())
-                    .min_size(egui::vec2(ui.available_width(), 40.0));
-                ui.add_enabled(!is_cleaning, button)
-            })
-            .inner
-        })
-        .inner;
-    let response = if hotkey_enabled {
-        response.on_hover_text("Ctrl+F1")
-    } else {
-        response
-    };
-    if response.clicked() {
-        action = Some(DEFAULT_CLEAN_TARGET);
-    }
-    if let Some(message) = last_msg {
-        ui.label(message);
-    }
-    secondary_text(
-        ui,
-        tr(
-            is_ru,
-            "Подкачка не затрагивается. Программы могут временно работать медленнее, пока кэши восстановятся.",
-            "Swap is left alone. Apps may temporarily slow down while caches refill.",
-        ),
-    );
+            ui.add_space(4.0);
+            surface(ui, |ui| {
+                egui::CollapsingHeader::new(tr(
+                    is_ru,
+                    "Дополнительные способы очистки",
+                    "Advanced cleanup",
+                ))
+                .show(ui, |ui| {
+                    for (target, title, description) in advanced_targets(is_ru) {
+                        if target == CleanTarget::Swap
+                            && !metrics
+                                .is_some_and(|m| m.swap_metrics_available && m.swap_used_bytes > 0)
+                        {
+                            continue;
+                        }
+                        if ui
+                            .add_enabled(!is_cleaning, egui::Button::new(title))
+                            .clicked()
+                        {
+                            action = Some(target);
+                        }
+                        secondary_text(ui, description);
+                    }
+                });
 
-    ui.add_space(4.0);
-    surface(ui, |ui| {
-        egui::CollapsingHeader::new(tr(
-            is_ru,
-            "Дополнительные способы очистки",
-            "Advanced cleanup",
-        ))
-        .show(ui, |ui| {
-            for (target, title, description) in advanced_targets(is_ru) {
-                if target == CleanTarget::Swap {
+                if let Some(metrics) = metrics {
                     ui.separator();
+                    egui::CollapsingHeader::new(tr(
+                        is_ru,
+                        "Сведения о памяти и кэшах",
+                        "Memory & cache details",
+                    ))
+                    .show(ui, |ui| render_memory_details(ui, metrics, is_ru));
                 }
-                if ui
-                    .add_enabled(!is_cleaning, egui::Button::new(title))
-                    .clicked()
-                {
-                    action = Some(target);
-                }
-                secondary_text(ui, description);
-            }
+            });
         });
 
-        if let Some(metrics) = metrics {
-            ui.separator();
-            egui::CollapsingHeader::new(tr(
+    let swap_dialog = egui::Id::new("confirm_swap_reset");
+    let requested = action == Some(CleanTarget::Swap);
+    if requested {
+        action = None;
+    }
+    if requested
+        || ui
+            .ctx()
+            .data(|data| data.get_temp(swap_dialog).unwrap_or(false))
+    {
+        let dialog = egui::Modal::new(swap_dialog).show(ui.ctx(), |ui| {
+            ui.set_max_width(320.0);
+            ui.heading(tr(is_ru, "Сбросить подкачку?", "Reset swap?"));
+            ui.label(tr(
                 is_ru,
-                "Сведения о памяти и кэшах",
-                "Memory & cache details",
-            ))
-            .show(ui, |ui| render_memory_details(ui, metrics, is_ru));
+                concat!(
+                    "Данные из подкачки вернутся в ОЗУ. Система может замедлиться. ",
+                    "При недостаточном запасе памяти сброс не начнётся."
+                ),
+                concat!(
+                    "Swap data will return to RAM and may slow the system. ",
+                    "The reset will not start if there is insufficient headroom."
+                ),
+            ));
+            ui.horizontal(|ui| {
+                let cancel = ui.button(tr(is_ru, "Отмена", "Cancel")).clicked();
+                let confirm = ui
+                    .add_enabled(
+                        !is_cleaning,
+                        egui::Button::new(tr(is_ru, "Сбросить", "Reset")),
+                    )
+                    .clicked();
+                (cancel, confirm)
+            })
+            .inner
+        });
+        let (cancel, confirm) = dialog.inner;
+        if confirm {
+            action = Some(CleanTarget::Swap);
         }
-    });
-    });
+        let open = !(cancel || confirm || dialog.should_close());
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(swap_dialog, open));
+    }
     action
 }
 
@@ -308,18 +373,6 @@ fn render_memory_details(ui: &mut Ui, metrics: &MemoryMetrics, is_ru: bool) {
     ] {
         ui.label(format!("{name}: {}", format_bytes(value)));
     }
-    if let Some(psi) = &metrics.psi {
-        ui.label(format!(
-            "{}: {:.1}% / {:.1}%",
-            tr(
-                is_ru,
-                "Давление памяти (10/60 с)",
-                "Memory pressure (10/60 s)"
-            ),
-            psi.some.avg10,
-            psi.some.avg60,
-        ));
-    }
 }
 
 pub fn render_settings_view(ui: &mut Ui, config: &mut AppConfig, is_ru: bool) -> bool {
@@ -328,46 +381,52 @@ pub fn render_settings_view(ui: &mut Ui, config: &mut AppConfig, is_ru: bool) ->
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.heading(tr(is_ru, "Настройки", "Settings"));
-            ui.label(egui::RichText::new(tr(is_ru, "Автоочистка", "Automatic cleanup")).strong());
-            secondary_text(
-                ui,
-                tr(
-                    is_ru,
-                    "Работает, пока запущен трей.",
-                    "Runs while the tray is open.",
-                ),
-            );
-            surface(ui, |ui| {
-                changed |= setting_switch(
+            egui::CollapsingHeader::new(tr(
+                is_ru,
+                "Автоочистка для диагностики",
+                "Automatic cleanup for troubleshooting",
+            ))
+            .show(ui, |ui| {
+                secondary_text(
                     ui,
-                    &mut config.threshold_enabled,
-                    tr(is_ru, "По загрузке оперативной памяти", "By RAM usage"),
+                    tr(
+                        is_ru,
+                        "Для обычной работы оставьте выключенной. Работает, пока запущен трей.",
+                        "Leave off for everyday use. Runs while the tray is open.",
+                    ),
                 );
-                ui.add_enabled_ui(config.threshold_enabled, |ui| {
-                    changed |= ui
-                        .add(
-                            egui::Slider::new(&mut config.threshold_pct, 50.0..=95.0)
-                                .clamping(egui::SliderClamping::Edits)
-                                .step_by(5.0)
-                                .suffix("%"),
-                        )
-                        .changed();
-                });
-                ui.separator();
-                changed |= setting_switch(
-                    ui,
-                    &mut config.timer_enabled,
-                    tr(is_ru, "По расписанию", "On a schedule"),
-                );
-                ui.add_enabled_ui(config.timer_enabled, |ui| {
-                    changed |= ui
-                        .add(
-                            egui::Slider::new(&mut config.timer_minutes, 5..=120)
-                                .clamping(egui::SliderClamping::Edits)
-                                .step_by(5.0)
-                                .suffix(tr(is_ru, " мин", " min")),
-                        )
-                        .changed();
+                surface(ui, |ui| {
+                    changed |= setting_switch(
+                        ui,
+                        &mut config.threshold_enabled,
+                        tr(is_ru, "По загрузке оперативной памяти", "By RAM usage"),
+                    );
+                    ui.add_enabled_ui(config.threshold_enabled, |ui| {
+                        changed |= ui
+                            .add(
+                                egui::Slider::new(&mut config.threshold_pct, 50.0..=95.0)
+                                    .clamping(egui::SliderClamping::Edits)
+                                    .step_by(5.0)
+                                    .suffix("%"),
+                            )
+                            .changed();
+                    });
+                    ui.separator();
+                    changed |= setting_switch(
+                        ui,
+                        &mut config.timer_enabled,
+                        tr(is_ru, "По расписанию", "On a schedule"),
+                    );
+                    ui.add_enabled_ui(config.timer_enabled, |ui| {
+                        changed |= ui
+                            .add(
+                                egui::Slider::new(&mut config.timer_minutes, 5..=120)
+                                    .clamping(egui::SliderClamping::Edits)
+                                    .step_by(5.0)
+                                    .suffix(tr(is_ru, " мин", " min")),
+                            )
+                            .changed();
+                    });
                 });
             });
             ui.add_space(4.0);

@@ -91,14 +91,7 @@ impl MemReductApp {
                 && notify
             {
                 let title = tr(is_ru, "Очистка памяти", "Memory Clean");
-                let freed_str = format_bytes(clean_res.freed_bytes.max(0) as u64);
-                let body = format!(
-                    "{}: {}\n{}: {:.1}%",
-                    tr(is_ru, "Освобождено", "Freed"),
-                    freed_str,
-                    tr(is_ru, "Занято", "Used"),
-                    clean_res.after.used_percent()
-                );
+                let body = cleanup_summary(clean_res, is_ru);
                 send_notification(title, &body);
             }
 
@@ -113,17 +106,11 @@ impl MemReductApp {
 
             match res {
                 Ok(clean_res) => {
-                    let freed = format_bytes(clean_res.freed_bytes.max(0) as u64);
                     let time_str = chrono_time_str();
-                    let status_prefix = if is_ru {
-                        format!("Освобождено {}", freed)
-                    } else {
-                        format!("Freed {}", freed)
-                    };
-                    self.last_msg = Some(format!("• {} ({})", status_prefix, time_str));
-                    if !clean_res.warnings.is_empty() {
-                        self.last_msg = Some(format!("! {}", clean_res.warnings.join("; ")));
-                    }
+                    self.last_msg = Some(format!(
+                        "{} ({time_str})",
+                        cleanup_summary(&clean_res, is_ru)
+                    ));
                     self.metrics = Some(clean_res.after);
                 }
                 Err(err) => {
@@ -204,7 +191,11 @@ impl eframe::App for MemReductApp {
         // Check keyboard shortcuts: Ctrl + F1 triggers clean
         let ctrl_f1 =
             ctx.input(|i| i.key_pressed(Key::F1) && i.modifiers.matches_exact(Modifiers::CTRL));
-        if ctrl_f1 && self.config.hotkey_enabled && !self.is_cleaning {
+        if ctrl_f1
+            && self.config.hotkey_enabled
+            && !self.is_cleaning
+            && ctx.memory(|memory| memory.top_modal_layer().is_none())
+        {
             self.trigger_clean(DEFAULT_CLEAN_TARGET);
         }
 
@@ -409,6 +400,20 @@ fn update_x11_window_state_above(win_id: &str, always_on_top: bool) {
             ])
             .status();
     }
+}
+
+fn cleanup_summary(result: &CleanResult, is_ru: bool) -> String {
+    let before = format_bytes(result.before.available_bytes);
+    let after = format_bytes(result.after.available_bytes);
+    let outcome = if !result.warnings.is_empty() {
+        result.warnings.join("; ")
+    } else if result.actions_performed.is_empty() {
+        tr(is_ru, "Очистка не выполнена", "No cleanup action completed").into()
+    } else {
+        tr(is_ru, "Операция завершена", "Operation finished").into()
+    };
+    let available = tr(is_ru, "Доступно ОЗУ", "Available RAM");
+    format!("{outcome}\n{available}: {before} → {after}")
 }
 
 fn chrono_time_str() -> String {
