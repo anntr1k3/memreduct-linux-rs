@@ -77,6 +77,7 @@ fn main() -> Result<(), eframe::Error> {
     };
 
     let viewport = egui::ViewportBuilder::default()
+        .with_app_id("memreduct")
         .with_title(window_title())
         .with_window_level(initial_level)
         .with_icon(generate_app_icon());

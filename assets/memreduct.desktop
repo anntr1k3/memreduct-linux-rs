@@ -12,6 +12,7 @@ Terminal=false
 Categories=System;Monitor;Utility;
 Keywords=memory;ram;cleaner;reduct;cache;память;очистка;кэш;своп;
 StartupNotify=false
+StartupWMClass=memreduct-gui
 Actions=Tray;
 
 [Desktop Action Tray]
