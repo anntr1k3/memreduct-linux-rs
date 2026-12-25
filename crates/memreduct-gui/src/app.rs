@@ -27,6 +27,7 @@ pub struct MemReductApp {
     socket_path: PathBuf,
     interval: Duration,
     config: AppConfig,
+    last_config_reload: Instant,
     metrics: Option<MemoryMetrics>,
     last_fetch: Instant,
     last_msg: Option<String>,
@@ -55,6 +56,7 @@ impl MemReductApp {
             socket_path,
             interval: Duration::from_secs_f64(interval_secs.max(0.5)),
             config,
+            last_config_reload: Instant::now(),
             metrics: initial_metrics,
             last_fetch: Instant::now(),
             last_msg: None,
@@ -152,7 +154,18 @@ impl MemReductApp {
 }
 
 impl eframe::App for MemReductApp {
+    fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+        // egui allocates the font atlas at the full reported texture width.
+        input.max_texture_side = input.max_texture_side.map(|side| side.min(2048));
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(target_env = "gnu")]
+        if ctx.cumulative_pass_nr() == 2 {
+            // Return unused glibc pages once after graphics initialization.
+            unsafe { libc::malloc_trim(0) };
+        }
+
         // Check focus requests from secondary instances
         if let Some(ref rx) = self.focus_rx
             && rx.try_recv().is_ok()
@@ -172,6 +185,13 @@ impl eframe::App for MemReductApp {
                 self.metrics = Some(m);
             }
             self.last_fetch = Instant::now();
+        }
+
+        if self.last_config_reload.elapsed() >= Duration::from_secs(2)
+            || ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true)))
+        {
+            self.config = AppConfig::load();
+            self.last_config_reload = Instant::now();
         }
 
         // Apply always_on_top if changed or on initial frame

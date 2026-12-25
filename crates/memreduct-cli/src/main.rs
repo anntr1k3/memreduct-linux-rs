@@ -10,7 +10,7 @@ use tokio::time::sleep;
 
 #[derive(Parser, Debug)]
 #[command(name = "memreduct")]
-#[command(about = "Mem Reduct - Cross-platform System Memory Monitor & Cleaner (Rust)")]
+#[command(about = "Mem Reduct - Linux System Memory Monitor & Cleaner (Rust)")]
 #[command(version)]
 struct Cli {
     #[command(subcommand)]
@@ -37,47 +37,35 @@ enum Commands {
     /// Live memory monitor in terminal
     Watch {
         /// Refresh interval in seconds (default: 1.5)
-        #[arg(short, long, default_value_t = 1.5)]
+        #[arg(short, long, default_value_t = 1.5, value_parser = memreduct_core::metrics::parse_interval)]
         interval: f64,
     },
 
     /// Clean system memory caches and compact memory
     Clean {
         /// Drop both pagecache and dentries/inodes (default if no target specified)
-        #[arg(short = 'c', long)]
+        #[arg(short = 'c', long, group = "target")]
         caches: bool,
 
         /// Drop pagecache only
-        #[arg(long)]
+        #[arg(long, group = "target")]
         pagecache: bool,
 
         /// Drop dentries and inodes only
-        #[arg(long)]
+        #[arg(long, group = "target")]
         dentries: bool,
 
         /// Compact physical memory (HugePages defragmentation)
-        #[arg(short = 'm', long)]
+        #[arg(short = 'm', long, group = "target")]
         compact: bool,
 
         /// Safely flush and reset swap space into RAM
-        #[arg(short = 's', long)]
+        #[arg(short = 's', long, group = "target")]
         swap: bool,
 
         /// Full clean (Linux: all caches and compaction, without resetting swap)
-        #[arg(short = 'a', long)]
+        #[arg(short = 'a', long, group = "target")]
         all: bool,
-
-        /// Purge Windows standby list
-        #[arg(long)]
-        standby: bool,
-
-        /// Optimize process working sets (Windows)
-        #[arg(short = 'w', long)]
-        working_sets: bool,
-
-        /// Flush modified page list (Windows)
-        #[arg(long)]
-        modified: bool,
 
         /// Send desktop notification with result
         #[arg(short = 'n', long)]
@@ -87,30 +75,8 @@ enum Commands {
     /// Ping the memreduct-daemon to check status
     Ping,
 
-    /// Manage process exclusion whitelist for memory cleaning
-    Whitelist {
-        #[command(subcommand)]
-        action: Option<WhitelistAction>,
-    },
-
     /// Launch the graphical memory monitor window
     Gui,
-}
-
-#[derive(Subcommand, Debug)]
-enum WhitelistAction {
-    /// List all currently whitelisted processes
-    List,
-    /// Add a process name to the whitelist (e.g. obs64.exe)
-    Add {
-        /// Name of the process executable (e.g., obs64.exe, discord.exe)
-        process: String,
-    },
-    /// Remove a process name from the whitelist
-    Remove {
-        /// Name of the process executable to remove
-        process: String,
-    },
 }
 
 #[tokio::main]
@@ -155,32 +121,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Commands::Clean {
-            caches,
+            caches: _,
             pagecache,
             dentries,
             compact,
             swap,
             all,
-            standby,
-            working_sets,
-            modified,
             notify,
         } => {
-            let target = determine_target(
-                caches,
-                pagecache,
-                dentries,
-                compact,
-                swap,
-                all,
-                standby,
-                working_sets,
-                modified,
-            );
+            let target = determine_target(pagecache, dentries, compact, swap, all);
             execute_clean(target, &socket_path, cli.json, notify, lang_override).await?;
-        }
-        Commands::Whitelist { action } => {
-            handle_whitelist(action.unwrap_or(WhitelistAction::List), lang_override)?;
         }
         Commands::Gui => {
             handle_gui()?;
@@ -190,26 +140,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn determine_target(
-    caches: bool,
     pagecache: bool,
     dentries: bool,
     compact: bool,
     swap: bool,
     all: bool,
-    standby: bool,
-    working_sets: bool,
-    modified: bool,
 ) -> CleanTarget {
     if all {
         CleanTarget::All
-    } else if standby {
-        CleanTarget::StandbyList
-    } else if working_sets {
-        CleanTarget::WorkingSets
-    } else if modified {
-        CleanTarget::ModifiedPageList
     } else if pagecache {
         CleanTarget::PageCache
     } else if dentries {
@@ -218,8 +157,6 @@ fn determine_target(
         CleanTarget::CompactMemory
     } else if swap {
         CleanTarget::Swap
-    } else if caches {
-        CleanTarget::AllCaches
     } else {
         // Default action: All Caches
         CleanTarget::AllCaches
@@ -244,44 +181,18 @@ async fn execute_clean(
             Ok(())
         }
         Err(err) => {
-            let detail = err.to_string();
-            if detail.contains("Elevation cancelled") {
-                let cancel_msg = if ru {
-                    "Повышение прав отменено или завершилось ошибкой."
-                } else {
-                    "Elevation cancelled or failed."
-                };
-                eprintln!("{}", cancel_msg.red());
-                std::process::exit(1);
+            let title = memreduct_core::tr(ru, "Ошибка очистки памяти", "Memory cleanup failed");
+            eprintln!("{}: {}", title.red().bold(), err);
+            if matches!(err, memreduct_core::CoreError::PermissionDenied(_)) {
+                eprintln!(
+                    "{}",
+                    memreduct_core::tr(
+                        ru,
+                        "Проверьте доступ к службе memreduct и членство в группе memreduct.",
+                        "Check access to the memreduct service and membership in the memreduct group."
+                    )
+                );
             }
-
-            let err_title = if ru {
-                "Невозможно очистить память без root-прав"
-            } else {
-                "Cannot clean memory as non-root user"
-            };
-            eprintln!("{}: {}", err_title.red().bold(), detail);
-
-            {
-                if ru {
-                    eprintln!("\nВарианты очистки памяти:");
-                    eprintln!(" 1. Запустить memreduct-daemon через systemd:");
-                    eprintln!("    {} sudo systemctl start memreduct", "$".cyan());
-                    eprintln!(" 2. Или добавить пользователя в группу memreduct:");
-                    eprintln!("    {} sudo usermod -aG memreduct $USER", "$".cyan());
-                    eprintln!(" 3. Или запустить с sudo:");
-                    eprintln!("    {} sudo memreduct clean --all", "$".cyan());
-                } else {
-                    eprintln!("\nOptions to enable memory cleaning:");
-                    eprintln!(" 1. Start memreduct-daemon as systemd service:");
-                    eprintln!("    {} sudo systemctl start memreduct", "$".cyan());
-                    eprintln!(" 2. Or add your user to the memreduct group:");
-                    eprintln!("    {} sudo usermod -aG memreduct $USER", "$".cyan());
-                    eprintln!(" 3. Or run CLI with sudo:");
-                    eprintln!("    {} sudo memreduct clean --all", "$".cyan());
-                }
-            }
-
             std::process::exit(1);
         }
     }
@@ -302,36 +213,6 @@ fn translate_action(act: &str, ru: bool) -> String {
         return act.to_string();
     }
 
-    if act.starts_with("Optimized working sets of ") {
-        let count = act
-            .trim_start_matches("Optimized working sets of ")
-            .trim_end_matches(" processes");
-        return format!("Оптимизированы рабочие наборы {} процессов", count);
-    }
-    if act.starts_with("Cleaned working sets of ") {
-        return "Оптимизированы рабочие наборы процессов (активное окно и белый список защищены)"
-            .into();
-    }
-    if act.starts_with("Safely preserved active foreground process")
-        || act.starts_with("Protected active foreground application")
-    {
-        return "Активное окно/игра безопасно защищены от сброса памяти".into();
-    }
-    if act.starts_with("Safely preserved ") && act.ends_with(" whitelisted processes") {
-        let count = act
-            .trim_start_matches("Safely preserved ")
-            .trim_end_matches(" whitelisted processes");
-        return format!(
-            "Защищено {} процессов из белого списка (OBS, Discord и др.)",
-            count
-        );
-    }
-    if act.starts_with("Protected ")
-        && act.ends_with(" whitelisted applications (e.g. OBS, Discord)")
-    {
-        return "Защищены приложения из белого списка (OBS, Discord и др.)".into();
-    }
-
     match act {
         "Flushed dirty pages and dropped Page Cache (1)" => {
             "Сброшены грязные страницы и кэш файлов (1)".into()
@@ -349,25 +230,6 @@ fn translate_action(act: &str, ru: bool) -> String {
             "Файл подкачки (Swap) безопасно сброшен в ОЗУ и перезапущен".into()
         }
         "Swap is already empty, skipped swap reset" => "Файл подкачки пуст, сброс пропущен".into(),
-        "Purged entire Standby List" | "Purged Standby Cache List" => {
-            "Очищен кэш ожидания (Standby List)".into()
-        }
-        "Purged low-priority Standby List (Priority 0)"
-        | "Purged Low Priority (P0) Standby List" => {
-            "Очищен низкоприоритетный кэш (Standby Priority 0)".into()
-        }
-        "Flushed Modified Page List to disk" => {
-            "Сброшен список измененных страниц (Modified List) на диск".into()
-        }
-        "Optimized process working sets (safely protected foreground app)" => {
-            "Оптимизированы рабочие наборы процессов (активное приложение защищено)".into()
-        }
-        "Reset System File Cache working set" => {
-            "Сброшен рабочий набор системного файлового кэша".into()
-        }
-        "Full clean: Working Sets + Standby List + Modified Pages" => {
-            "Полная очистка: Рабочие наборы + Список ожидания + Изменённые страницы".into()
-        }
         other => other.to_string(),
     }
 }
@@ -734,71 +596,6 @@ async fn run_watch(
     Ok(())
 }
 
-fn handle_whitelist(
-    action: WhitelistAction,
-    lang_override: Option<&str>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let ru = is_ru(lang_override);
-    let mut config = memreduct_core::AppConfig::load();
-
-    match action {
-        WhitelistAction::List => {
-            let header = if ru {
-                "=== Белый список защищённых процессов ==="
-            } else {
-                "=== Whitelisted Process Exclusions ==="
-            };
-            println!("\n{}", header.cyan().bold());
-            for item in &config.whitelist {
-                println!(" {} {}", "✔".green(), item);
-            }
-            println!();
-        }
-        WhitelistAction::Add { process } => {
-            let proc_lower = process.trim().to_lowercase();
-            if proc_lower.is_empty() {
-                return Ok(());
-            }
-            if proc_lower.chars().any(char::is_control) {
-                return Err("Process name must not contain control characters".into());
-            }
-            let before = config.clone();
-            if !config
-                .whitelist
-                .iter()
-                .any(|name| name.to_lowercase() == proc_lower)
-            {
-                config.whitelist.push(proc_lower.clone());
-            }
-            config.save_changes(&before)?;
-            let msg = if ru {
-                format!("Процесс '{}' успешно добавлен в белый список.", proc_lower)
-            } else {
-                format!("Process '{}' successfully added to whitelist.", proc_lower)
-            };
-            println!("{} {}", "✔".green(), msg);
-        }
-        WhitelistAction::Remove { process } => {
-            let proc_lower = process.trim().to_lowercase();
-            if proc_lower.is_empty() {
-                return Ok(());
-            }
-            let before = config.clone();
-            config
-                .whitelist
-                .retain(|name| name.to_lowercase() != proc_lower);
-            config.save_changes(&before)?;
-            let msg = if ru {
-                format!("Процесс '{}' удален из белого списка.", proc_lower)
-            } else {
-                format!("Process '{}' removed from whitelist.", proc_lower)
-            };
-            println!("{} {}", "✔".green(), msg);
-        }
-    }
-    Ok(())
-}
-
 fn handle_gui() -> Result<(), Box<dyn std::error::Error>> {
     let bin_name = "memreduct-gui";
 
@@ -812,4 +609,31 @@ fn handle_gui() -> Result<(), Box<dyn std::error::Error>> {
     }
     std::process::Command::new("memreduct-gui").spawn()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_unsupported_or_ambiguous_commands() {
+        for args in [
+            "clean --standby",
+            "clean --working-sets",
+            "clean --modified",
+            "whitelist list",
+            "clean --swap --all",
+            "clean --pagecache --caches",
+            "watch --interval inf",
+            "watch --interval NaN",
+            "watch --interval 1e100",
+        ] {
+            assert!(
+                Cli::try_parse_from(std::iter::once("memreduct").chain(args.split_whitespace()))
+                    .is_err(),
+                "{args}"
+            );
+        }
+        assert!(Cli::try_parse_from(["memreduct", "clean", "--notify", "--json"]).is_ok());
+    }
 }

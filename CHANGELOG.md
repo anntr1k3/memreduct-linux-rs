@@ -1,5 +1,12 @@
 # Changelog / История версий
 
+## v1.2.1
+
+Linux cleanup commands, settings synchronization, timer and input validation fixes.
+Исправлены команды очистки Linux, синхронизация настроек, таймер и проверка аргументов.
+
+[Release notes / Описание v1.2.1](docs/releases/v1.2.1.md)
+
 ## v1.2.0
 
 Restricted cleanup access, shared settings, and safer upgrades.

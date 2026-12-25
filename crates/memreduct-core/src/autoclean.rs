@@ -8,6 +8,7 @@ const HYSTERESIS_PCT: f64 = 5.0;
 /// Scheduling belongs to the tray, not to each window that displays metrics.
 pub struct Autoclean {
     last_attempt: Instant,
+    timer: Option<(u64, Instant)>,
     threshold_armed: bool,
     threshold: Option<f64>,
 }
@@ -16,6 +17,7 @@ impl Autoclean {
     pub fn new(now: Instant) -> Self {
         Self {
             last_attempt: now,
+            timer: None,
             threshold_armed: true,
             threshold: None,
         }
@@ -26,6 +28,10 @@ impl Autoclean {
     }
 
     pub fn should_clean(&mut self, now: Instant, used_pct: f64, cfg: &AppConfig) -> bool {
+        let minutes = cfg.timer_enabled.then_some(cfg.timer_minutes.max(1));
+        if self.timer.map(|(interval, _)| interval) != minutes {
+            self.timer = minutes.map(|interval| (interval, now));
+        }
         let threshold = cfg.threshold_enabled.then_some(cfg.threshold_pct);
         if self.threshold != threshold {
             self.threshold = threshold;
@@ -40,7 +46,12 @@ impl Autoclean {
             return false;
         }
         let over_threshold = threshold.is_some_and(|pct| used_pct >= pct);
-        let timer_due = cfg.timer_enabled && elapsed.as_secs() / 60 >= cfg.timer_minutes.max(1);
+        let timer_due = self.timer.is_some_and(|(interval, enabled_at)| {
+            now.saturating_duration_since(enabled_at.max(self.last_attempt))
+                .as_secs()
+                / 60
+                >= interval
+        });
         if (over_threshold && self.threshold_armed) || timer_due {
             if over_threshold {
                 self.threshold_armed = false;
@@ -55,6 +66,21 @@ impl Autoclean {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timer_starts_when_enabled_or_changed() {
+        let start = Instant::now();
+        let mut cfg = AppConfig::default();
+        let mut schedule = Autoclean::new(start);
+        let at = |minutes| start + Duration::from_secs(minutes * 60u64);
+        assert!(!schedule.should_clean(start, 50.0, &cfg));
+        cfg.timer_enabled = true;
+        assert!(!schedule.should_clean(at(120), 50.0, &cfg));
+        cfg.timer_minutes = 5;
+        assert!(!schedule.should_clean(at(130), 50.0, &cfg));
+        assert!(!schedule.should_clean(at(134), 50.0, &cfg));
+        assert!(schedule.should_clean(at(135), 50.0, &cfg));
+    }
 
     #[test]
     fn sustained_pressure_does_not_retrigger_and_hysteresis_rearms() {

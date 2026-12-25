@@ -25,7 +25,7 @@ struct Args {
     socket: Option<PathBuf>,
 
     /// Polling interval in seconds (default: 1.0)
-    #[arg(short, long, default_value = "1.0")]
+    #[arg(short, long, default_value = "1.0", value_parser = memreduct_core::metrics::parse_interval)]
     interval: f64,
 
     /// Do not automatically spawn memreduct-tray

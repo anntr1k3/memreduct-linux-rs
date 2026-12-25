@@ -1901,7 +1901,7 @@ dependencies = [
 
 [[package]]
 name = "memreduct-cli"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "clap",
  "colored",
@@ -1914,7 +1914,7 @@ dependencies = [
 
 [[package]]
 name = "memreduct-core"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "libc",
  "nix",
@@ -1927,7 +1927,7 @@ dependencies = [
 
 [[package]]
 name = "memreduct-daemon"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "clap",
  "memreduct-core",
@@ -1942,7 +1942,7 @@ dependencies = [
 
 [[package]]
 name = "memreduct-gui"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "clap",
  "eframe",
@@ -1957,7 +1957,7 @@ dependencies = [
 
 [[package]]
 name = "memreduct-tray"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "clap",
  "ksni",

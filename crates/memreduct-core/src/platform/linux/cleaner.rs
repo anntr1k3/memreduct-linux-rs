@@ -37,7 +37,7 @@ impl LinuxCleaner {
                 Self::drop_caches(2)?;
                 actions.push("Flushed dirty pages and dropped Dentries & Inodes (2)".into());
             }
-            CleanTarget::AllCaches | CleanTarget::StandbyList | CleanTarget::StandbyPriority0 => {
+            CleanTarget::AllCaches => {
                 Self::sync_disks();
                 Self::drop_caches(3)?;
                 actions.push("Flushed dirty pages and dropped All Caches (3)".into());
@@ -49,10 +49,7 @@ impl LinuxCleaner {
             CleanTarget::Swap => {
                 actions.push(Self::clear_swap(&before).map_err(CoreError::Platform)?);
             }
-            CleanTarget::All
-            | CleanTarget::WorkingSets
-            | CleanTarget::ModifiedPageList
-            | CleanTarget::SystemFileCache => {
+            CleanTarget::All => {
                 Self::sync_disks();
                 Self::drop_caches(3)?;
                 actions.push("Flushed dirty pages and dropped All Caches (3)".into());

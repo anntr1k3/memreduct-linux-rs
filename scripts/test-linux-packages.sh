@@ -52,17 +52,39 @@ fi
 
 python3 - "$stage" "$version" <<'PY'
 import json
+import socket as unix
 from pathlib import Path
-from subprocess import STDOUT, Popen, TimeoutExpired, check_output
+from subprocess import PIPE, STDOUT, Popen, TimeoutExpired, check_output, run
+import os
 import sys
 from time import monotonic, sleep
 
 stage = Path(sys.argv[1])
+os.environ.update(HOME=str(stage), XDG_RUNTIME_DIR=str(stage))
 binaries = stage / "deb/usr/bin"
 cli = binaries / "memreduct"
 assert check_output([cli, "--version"], text=True, timeout=5).strip() == f"memreduct {sys.argv[2]}"
 metrics = json.loads(check_output([cli, "status", "--json"], timeout=5))
 assert metrics["total_bytes"] > 0
+for command in ([cli, "watch"], [binaries / "memreduct-tray"], [binaries / "memreduct-gui"]):
+    invalid = run([*command, "--interval", "inf"], capture_output=True, timeout=5)
+    assert invalid.returncode == 2 and b"--interval" in invalid.stderr, invalid
+
+mock = stage / "mock.sock"
+with unix.socket(unix.AF_UNIX) as server:
+    server.bind(str(mock))
+    server.listen()
+    server.settimeout(5)
+    with Popen([cli, "--lang", "en", "--socket", mock, "clean", "--swap"],
+               stderr=PIPE, text=True, env={**os.environ, "PATH": ""}) as process:
+        connection, _ = server.accept()
+        with connection:
+            connection.settimeout(5)
+            assert json.loads(connection.makefile("rb").readline()) == {"type": "Clean", "payload": "swap"}
+            connection.sendall(b'{"type":"Error","payload":"Insufficient headroom"}\n')
+        _, error = process.communicate(timeout=5)
+        assert process.returncode == 1 and "Insufficient headroom" in error, error
+        assert "sudo" not in error and "root" not in error, error
 
 socket = stage / "daemon.sock"
 log_path = stage / "daemon.log"
@@ -77,6 +99,18 @@ with log_path.open("w") as log, Popen(
         assert socket.stat().st_mode & 0o777 == 0o660
         reply = check_output([cli, "--lang", "en", "--socket", socket, "ping"], text=True, timeout=5)
         assert "PONG" in reply, reply
+        with unix.socket(unix.AF_UNIX) as client:
+            client.settimeout(5)
+            client.connect(str(socket))
+            with client.makefile("rb") as responses:
+                for target in ("working_sets", "standby_list", "standby_priority0",
+                               "modified_page_list", "system_file_cache"):
+                    request = {"type": "Clean", "payload": target}
+                    client.sendall(json.dumps(request).encode() + b"\n")
+                    response = json.loads(responses.readline())
+                    assert response["type"] == "Error" and target in response["payload"], response
+                client.sendall(b'{"type":"Ping"}\n')
+                assert json.loads(responses.readline())["type"] == "Pong"
     finally:
         if daemon.poll() is None:
             daemon.terminate()

@@ -111,11 +111,6 @@ pub(crate) fn target_arg(target: CleanTarget) -> &'static str {
         CleanTarget::CompactMemory => "compact",
         CleanTarget::Swap => "swap",
         CleanTarget::All => "all",
-        CleanTarget::StandbyList => "standby",
-        CleanTarget::StandbyPriority0 => "standby-p0",
-        CleanTarget::ModifiedPageList => "modified",
-        CleanTarget::WorkingSets => "working-sets",
-        CleanTarget::SystemFileCache => "filecache",
     }
 }
 
@@ -133,11 +128,6 @@ mod tests {
             CleanTarget::DentriesInodes,
             CleanTarget::CompactMemory,
             CleanTarget::Swap,
-            CleanTarget::StandbyList,
-            CleanTarget::StandbyPriority0,
-            CleanTarget::ModifiedPageList,
-            CleanTarget::WorkingSets,
-            CleanTarget::SystemFileCache,
         ];
         for target in targets {
             assert!(!target_arg(target).is_empty());

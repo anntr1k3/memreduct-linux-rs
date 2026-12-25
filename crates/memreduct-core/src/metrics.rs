@@ -116,6 +116,14 @@ impl MemoryMetrics {
     }
 }
 
+pub fn parse_interval(input: &str) -> Result<f64, &'static str> {
+    let seconds: f64 = input.parse().map_err(|_| "expected seconds")?;
+    if seconds <= 0.0 || std::time::Duration::try_from_secs_f64(seconds).is_err() {
+        return Err("expected a positive, finite interval within the supported range");
+    }
+    Ok(seconds)
+}
+
 pub fn format_bytes(bytes: u64) -> String {
     const KIB: f64 = 1024.0;
     const MIB: f64 = KIB * 1024.0;

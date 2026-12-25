@@ -60,14 +60,9 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             "compact" | "compact-memory" => CleanTarget::CompactMemory,
             "swap" => CleanTarget::Swap,
             "all" => CleanTarget::All,
-            "standby" => CleanTarget::StandbyList,
-            "standby-p0" => CleanTarget::StandbyPriority0,
-            "modified" => CleanTarget::ModifiedPageList,
-            "working-sets" | "workingsets" => CleanTarget::WorkingSets,
-            "filecache" | "system-file-cache" => CleanTarget::SystemFileCache,
             other => {
                 eprintln!(
-                    "Unknown clean target '{}'. Valid options: all, caches, standby, working-sets, modified, compact, swap",
+                    "Unknown clean target '{}'. Valid options: all, caches, pagecache, dentries, compact, swap",
                     other
                 );
                 std::process::exit(1);
@@ -316,7 +311,7 @@ async fn run_unix_server(listener: UnixListener) -> std::io::Result<()> {
         let cleanup = cleanup.clone();
         tokio::spawn(async move {
             let _connection = connection;
-            if let Err(e) = handle_client(stream, cleanup, false).await {
+            if let Err(e) = handle_client(stream, cleanup).await {
                 warn!("Client error: {}", e);
             }
         });
@@ -360,7 +355,6 @@ async fn read_frame(
 async fn handle_client<S>(
     stream: S,
     cleanup: Arc<Semaphore>,
-    service_mode: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -381,21 +375,20 @@ where
                 Ok(metrics) => IpcResponse::Metrics(Box::new(metrics)),
                 Err(e) => IpcResponse::Error(format!("Failed to read metrics: {}", e)),
             },
-            Ok(IpcRequest::Clean(target)) if !cleanup_allowed(target, service_mode) => {
-                IpcResponse::Error("Working set cleanup requires a locally elevated interactive session; the system service only cleans system caches".into())
-            }
             Ok(IpcRequest::Clean(target)) => match cleanup.clone().try_acquire_owned() {
                 Ok(permit) => match tokio::task::spawn_blocking(move || {
                     let _permit = permit;
 
                     Cleaner::clean(target)
-                }).await? {
+                })
+                .await?
+                {
                     Ok(result) => IpcResponse::CleanResult(Box::new(result)),
                     Err(e) => IpcResponse::Error(format!("Cleaning failed: {}", e)),
                 },
                 Err(_) => IpcResponse::Error("Memory cleaning is already in progress".into()),
             },
-            Err(e) => IpcResponse::Error(format!("Invalid request JSON: {}", e)),
+            Err(e) => IpcResponse::Error(format!("Invalid or unsupported request: {e}")),
         };
 
         let mut res_bytes = serde_json::to_vec(&response)?;
@@ -410,26 +403,42 @@ where
     Ok(())
 }
 
-fn cleanup_allowed(target: CleanTarget, service_mode: bool) -> bool {
-    !service_mode || target != CleanTarget::WorkingSets
-}
-
 #[cfg(test)]
 mod ipc_tests {
     use super::*;
 
-    #[test]
-    fn system_service_never_accepts_standalone_working_set_cleaning() {
-        assert!(!cleanup_allowed(CleanTarget::WorkingSets, true));
-        assert!(cleanup_allowed(CleanTarget::WorkingSets, false));
-        assert!(cleanup_allowed(CleanTarget::AllCaches, true));
+    #[tokio::test]
+    async fn linux_socket_rejects_windows_targets_before_scheduling_cleanup() {
+        let (client, server) = tokio::io::duplex(2048);
+        let handler = tokio::spawn(handle_client(server, Arc::new(Semaphore::new(0))));
+        let mut client = BufReader::new(client);
+        for target in [
+            "working_sets",
+            "standby_list",
+            "standby_priority0",
+            "modified_page_list",
+            "system_file_cache",
+        ] {
+            let request = format!("{{\"type\":\"Clean\",\"payload\":\"{target}\"}}\n");
+            client
+                .get_mut()
+                .write_all(request.as_bytes())
+                .await
+                .unwrap();
+            let mut line = String::new();
+            client.read_line(&mut line).await.unwrap();
+            let response: IpcResponse = serde_json::from_str(&line).unwrap();
+            assert!(matches!(response, IpcResponse::Error(message) if message.contains(target)));
+        }
+        drop(client);
+        handler.await.unwrap().unwrap();
     }
 
     #[tokio::test]
-    async fn system_service_replies_without_running_a_disallowed_cleanup() {
+    async fn supported_cleanup_checks_the_concurrency_limit() {
         let (mut client, server) = tokio::io::duplex(1024);
-        let handler = tokio::spawn(handle_client(server, Arc::new(Semaphore::new(0)), true));
-        let mut request = serde_json::to_vec(&IpcRequest::Clean(CleanTarget::WorkingSets)).unwrap();
+        let handler = tokio::spawn(handle_client(server, Arc::new(Semaphore::new(0))));
+        let mut request = serde_json::to_vec(&IpcRequest::Clean(CleanTarget::AllCaches)).unwrap();
         request.push(b'\n');
         client.write_all(&request).await.unwrap();
         let mut client = BufReader::new(client);
@@ -437,7 +446,7 @@ mod ipc_tests {
         client.read_line(&mut line).await.unwrap();
         let response: IpcResponse = serde_json::from_str(&line).unwrap();
         assert!(
-            matches!(response, IpcResponse::Error(message) if message.contains("interactive session"))
+            matches!(response, IpcResponse::Error(message) if message.contains("already in progress"))
         );
         drop(client);
         handler.await.unwrap().unwrap();
